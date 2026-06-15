@@ -50,10 +50,10 @@
       </div>
 
       <div class="card">
-        <h2>Default prize amounts</h2>
-        <p class="hint">Fixed ₹ amount per prize. These pre-fill every new round — you can change any round's amounts in the Play tab.</p>
+        <h2>Default prize split</h2>
+        <p class="hint">Share of each round's pot per prize (%). Every round auto-fills these amounts scaled to its own ticket money — you can override any round's amounts in the Play tab. Should total 100%.</p>
         <div id="defaultPrizes" class="prize-split"></div>
-        <div class="split-total">Default total per round: <strong id="defaultPrizeTotal">₹0</strong></div>
+        <div class="split-total">Total split: <strong id="defaultPrizeTotal">100%</strong></div>
       </div>
     </section>
 
@@ -87,7 +87,11 @@
 
       <div class="card">
         <h2>Prizes &amp; winners this round</h2>
-        <p class="hint">Set each prize's ₹ amount for this round and pick who won it.</p>
+        <p class="hint">Amounts auto-fill from this round's pot. Edit any amount to set a custom split for this round, then pick who won each prize.</p>
+        <div class="prize-mode-bar">
+          <span id="prizeMode" class="prize-mode"></span>
+          <button id="autoSplitBtn" class="btn ghost small-btn" hidden>↺ Suggested split</button>
+        </div>
         <div id="prizeRows" class="prize-rows"></div>
       </div>
     </section>

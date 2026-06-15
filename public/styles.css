@@ -120,7 +120,14 @@ main { padding: 8px 12px 0; }
 .btn.primary { background: var(--primary); }
 .btn.block { display: block; width: 100%; text-align: center; text-decoration: none; margin-top: 12px; }
 .btn.pay { background: var(--pay); }
+.btn.ghost { background: transparent; border: 1px solid var(--line); color: var(--text); font-weight: 600; }
 .small-btn { padding: 9px 12px; font-size: 13px; }
+
+.warn-text { color: var(--warn) !important; }
+
+/* Play: prize auto/custom mode bar */
+.prize-mode-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.prize-mode { font-size: 12.5px; color: var(--muted); }
 
 /* Players */
 .player-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }

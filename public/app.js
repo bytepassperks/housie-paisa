@@ -13,32 +13,25 @@ const PRIZES = [
   { key: "fullHouse2", label: "Second Full House" },
 ];
 
-// Fixed default prize amounts (₹) that pre-fill each new round.
-const DEFAULT_PRIZES = {
-  fastFive: 50,
-  top: 100,
-  middle: 100,
-  bottom: 100,
-  fullHouse1: 300,
-  fullHouse2: 150,
-};
-
-// Legacy percentage split used only to migrate old saved games.
-const LEGACY_SPLIT = {
-  fastFive: 10,
-  top: 10,
-  middle: 10,
-  bottom: 10,
-  fullHouse1: 40,
+// Default prize split as a % of each round's pot. Each round's amounts
+// auto-fill from this (scaled to that round's ticket money) until you
+// hand-edit them. Sums to 100%.
+const DEFAULT_RATIOS = {
+  fastFive: 12.5,
+  top: 12.5,
+  middle: 12.5,
+  bottom: 12.5,
+  fullHouse1: 30,
   fullHouse2: 20,
 };
 
 /* ====================== State ====================== */
-function emptyRound(prizeAmounts) {
+function emptyRound() {
   return {
     tickets: {},
     winners: {},
-    prizeAmounts: { ...(prizeAmounts || DEFAULT_PRIZES) },
+    prizeAmounts: {},
+    customPrizes: false,
   };
 }
 
@@ -46,10 +39,23 @@ function defaultState() {
   return {
     players: [],
     ticketPrice: 10,
-    defaultPrizes: { ...DEFAULT_PRIZES },
+    defaultRatios: { ...DEFAULT_RATIOS },
     rounds: [emptyRound()],
     currentRound: 0,
   };
+}
+
+// Convert a set of fixed ₹ amounts into percentage ratios (sums to 100).
+// Returns {} when there is nothing to convert so callers fall back to defaults.
+function ratiosFromAmounts(amounts) {
+  if (!amounts) return {};
+  const total = PRIZES.reduce((s, p) => s + (Number(amounts[p.key]) || 0), 0);
+  if (total <= 0) return {};
+  const r = {};
+  PRIZES.forEach((p) => {
+    r[p.key] = round2(((Number(amounts[p.key]) || 0) * 100) / total);
+  });
+  return r;
 }
 
 let state = loadState();
@@ -75,12 +81,21 @@ function normalize(parsed) {
   if (!parsed || !parsed.players || !parsed.rounds || !parsed.rounds.length) {
     return defaultState();
   }
-  parsed.defaultPrizes = { ...DEFAULT_PRIZES, ...(parsed.defaultPrizes || {}) };
+  // Prefer saved ratios; else convert old fixed defaults; else use defaults.
+  parsed.defaultRatios = {
+    ...DEFAULT_RATIOS,
+    ...(parsed.defaultRatios || ratiosFromAmounts(parsed.defaultPrizes)),
+  };
+  delete parsed.defaultPrizes;
   if (typeof parsed.ticketPrice !== "number") parsed.ticketPrice = 10;
   parsed.rounds.forEach((r) => {
     r.tickets = r.tickets || {};
     r.winners = r.winners || {};
-    r.prizeAmounts = { ...DEFAULT_PRIZES, ...(r.prizeAmounts || {}) };
+    // Existing rounds with saved amounts stay manual so their numbers survive.
+    if (typeof r.customPrizes !== "boolean") {
+      r.customPrizes = !!(r.prizeAmounts && Object.keys(r.prizeAmounts).length);
+    }
+    r.prizeAmounts = r.prizeAmounts || {};
   });
   if (typeof parsed.currentRound !== "number") parsed.currentRound = 0;
   if (parsed.currentRound >= parsed.rounds.length) parsed.currentRound = parsed.rounds.length - 1;
@@ -92,7 +107,8 @@ function normalize(parsed) {
 function migrateV1(old) {
   if (!old || !old.players || !old.rounds) return defaultState();
   const price = typeof old.ticketPrice === "number" ? old.ticketPrice : 10;
-  const split = { ...LEGACY_SPLIT, ...(old.split || {}) };
+  const legacySplit = { fastFive: 10, top: 10, middle: 10, bottom: 10, fullHouse1: 40, fullHouse2: 20 };
+  const split = { ...legacySplit, ...(old.split || {}) };
   old.rounds.forEach((r) => {
     r.tickets = r.tickets || {};
     r.winners = r.winners || {};
@@ -102,9 +118,11 @@ function migrateV1(old) {
       amounts[p.key] = round2((pot * (split[p.key] || 0)) / 100);
     });
     r.prizeAmounts = amounts;
+    r.customPrizes = true;
   });
-  old.defaultPrizes = { ...DEFAULT_PRIZES };
+  old.defaultRatios = { ...DEFAULT_RATIOS };
   delete old.split;
+  delete old.defaultPrizes;
   return normalize(old);
 }
 
@@ -159,16 +177,50 @@ function roundPot(round) {
   return round2(roundTicketCount(round) * state.ticketPrice);
 }
 
+// Suggested split of a pot across prizes using the default ratios. Rounds to
+// whole rupees and puts any rounding remainder on the largest-share prize so
+// the parts sum to the pot exactly.
+function autoSplitPot(pot) {
+  const keys = PRIZES.map((p) => p.key);
+  const out = {};
+  let allocated = 0;
+  keys.forEach((k) => {
+    const v = round2((pot * (state.defaultRatios[k] || 0)) / 100);
+    out[k] = v;
+    allocated = round2(allocated + v);
+  });
+  const remainder = round2(pot - allocated);
+  if (Math.abs(remainder) >= 0.005) {
+    let maxKey = keys[0];
+    keys.forEach((k) => {
+      if ((state.defaultRatios[k] || 0) > (state.defaultRatios[maxKey] || 0)) maxKey = k;
+    });
+    out[maxKey] = Math.max(0, round2(out[maxKey] + remainder));
+  }
+  return out;
+}
+
+// Effective amounts for a round: hand-edited values when customized, else the
+// suggested split of this round's pot.
+function roundAmounts(round) {
+  if (round.customPrizes) {
+    const out = {};
+    PRIZES.forEach((p) => (out[p.key] = round2(Number(round.prizeAmounts[p.key]) || 0)));
+    return out;
+  }
+  return autoSplitPot(roundPot(round));
+}
+
 function prizeAmount(round, prizeKey) {
-  return round2(Number(round.prizeAmounts[prizeKey]) || 0);
+  return round2(roundAmounts(round)[prizeKey] || 0);
 }
 
 function roundPrizeTotal(round) {
   return round2(PRIZES.reduce((s, p) => s + prizeAmount(round, p.key), 0));
 }
 
-function defaultPrizeTotal() {
-  return round2(PRIZES.reduce((s, p) => s + (Number(state.defaultPrizes[p.key]) || 0), 0));
+function defaultRatioTotal() {
+  return round2(PRIZES.reduce((s, p) => s + (Number(state.defaultRatios[p.key]) || 0), 0));
 }
 
 // Per-player totals across all rounds.
@@ -288,13 +340,20 @@ function renderPriceAndDefaults() {
   wrap.innerHTML = PRIZES.map(
     (prize) => `<div class="split-row">
       <label for="dp-${prize.key}">${prize.label}</label>
-      <span class="rupee">₹</span>
-      <input id="dp-${prize.key}" type="number" inputmode="numeric" min="0" step="1"
-             data-default="${prize.key}" value="${state.defaultPrizes[prize.key]}" />
+      <input id="dp-${prize.key}" type="number" inputmode="decimal" min="0" step="0.5"
+             data-ratio="${prize.key}" value="${state.defaultRatios[prize.key]}" />
+      <span class="rupee">%</span>
     </div>`
   ).join("");
 
-  $("#defaultPrizeTotal").textContent = fmtMoney(defaultPrizeTotal());
+  renderRatioTotal();
+}
+
+function renderRatioTotal() {
+  const total = defaultRatioTotal();
+  const el = $("#defaultPrizeTotal");
+  el.textContent = (Number.isInteger(total) ? total : total.toFixed(1)) + "%";
+  el.className = Math.abs(total - 100) < 0.005 ? "" : "warn-text";
 }
 
 /* ---- Play: pot card (lightweight, safe to call while typing) ---- */
@@ -321,11 +380,25 @@ function renderPotCard() {
 }
 
 /* ---- Play tab ---- */
+function renderPrizeMode(round) {
+  const modeEl = $("#prizeMode");
+  const autoBtn = $("#autoSplitBtn");
+  if (!modeEl || !autoBtn) return;
+  if (round.customPrizes) {
+    modeEl.textContent = "Custom amounts for this round";
+    autoBtn.hidden = false;
+  } else {
+    modeEl.textContent = "Auto-split from this round's pot";
+    autoBtn.hidden = true;
+  }
+}
+
 function renderPlay() {
   const round = state.rounds[state.currentRound];
   $("#roundNum").textContent = state.currentRound + 1;
   $("#prevRoundBtn").disabled = state.currentRound === 0;
   renderPotCard();
+  renderPrizeMode(round);
 
   // ticket rows
   const ticketRows = $("#ticketRows");
@@ -546,10 +619,13 @@ function setupSetupEvents() {
   });
 
   $("#defaultPrizes").addEventListener("input", (e) => {
-    const key = e.target.dataset.default;
+    const key = e.target.dataset.ratio;
     if (!key) return;
-    state.defaultPrizes[key] = Math.max(0, Number(e.target.value) || 0);
-    $("#defaultPrizeTotal").textContent = fmtMoney(defaultPrizeTotal());
+    state.defaultRatios[key] = Math.max(0, Number(e.target.value) || 0);
+    renderRatioTotal();
+    // Non-custom rounds derive from these ratios — refresh Play + Settle.
+    renderPotCard();
+    renderSettle();
     save();
   });
 }
@@ -566,7 +642,7 @@ function setupPlayEvents() {
     if (state.currentRound < state.rounds.length - 1) {
       state.currentRound++;
     } else {
-      state.rounds.push(emptyRound(state.defaultPrizes));
+      state.rounds.push(emptyRound());
       state.currentRound = state.rounds.length - 1;
       toast("New round added");
     }
@@ -574,11 +650,20 @@ function setupPlayEvents() {
     save();
   });
   $("#newRoundBtn").addEventListener("click", () => {
-    state.rounds.push(emptyRound(state.defaultPrizes));
+    state.rounds.push(emptyRound());
     state.currentRound = state.rounds.length - 1;
     renderPlay();
     save();
     toast("Round " + (state.currentRound + 1) + " started");
+  });
+  $("#autoSplitBtn").addEventListener("click", () => {
+    const round = state.rounds[state.currentRound];
+    round.customPrizes = false;
+    round.prizeAmounts = {};
+    renderPlay();
+    renderSettle();
+    save();
+    toast("Reset to suggested split");
   });
 
   $("#ticketRows").addEventListener("click", (e) => {
@@ -606,7 +691,15 @@ function setupPlayEvents() {
   $("#prizeRows").addEventListener("input", (e) => {
     const key = e.target.dataset.prizeAmt;
     if (!key) return;
-    state.rounds[state.currentRound].prizeAmounts[key] = Math.max(0, Number(e.target.value) || 0);
+    const round = state.rounds[state.currentRound];
+    if (!round.customPrizes) {
+      // First manual edit: snapshot the suggested amounts so the other prizes
+      // keep their shown values, then switch this round to manual.
+      round.prizeAmounts = autoSplitPot(roundPot(round));
+      round.customPrizes = true;
+      renderPrizeMode(round);
+    }
+    round.prizeAmounts[key] = Math.max(0, Number(e.target.value) || 0);
     // Update totals only — do NOT rebuild the inputs (keeps focus while typing).
     renderPotCard();
     renderSettle();
