@@ -1,7 +1,8 @@
 "use strict";
 
 /* ====================== Constants ====================== */
-const STORAGE_KEY = "housie-paisa-v1";
+const STORAGE_KEY = "housie-paisa-v2";
+const LEGACY_KEY = "housie-paisa-v1";
 
 const PRIZES = [
   { key: "fastFive", label: "Fast Five" },
@@ -12,7 +13,18 @@ const PRIZES = [
   { key: "fullHouse2", label: "Second Full House" },
 ];
 
-const DEFAULT_SPLIT = {
+// Fixed default prize amounts (₹) that pre-fill each new round.
+const DEFAULT_PRIZES = {
+  fastFive: 50,
+  top: 100,
+  middle: 100,
+  bottom: 100,
+  fullHouse1: 300,
+  fullHouse2: 150,
+};
+
+// Legacy percentage split used only to migrate old saved games.
+const LEGACY_SPLIT = {
   fastFive: 10,
   top: 10,
   middle: 10,
@@ -22,15 +34,19 @@ const DEFAULT_SPLIT = {
 };
 
 /* ====================== State ====================== */
-function emptyRound() {
-  return { tickets: {}, winners: {} };
+function emptyRound(prizeAmounts) {
+  return {
+    tickets: {},
+    winners: {},
+    prizeAmounts: { ...(prizeAmounts || DEFAULT_PRIZES) },
+  };
 }
 
 function defaultState() {
   return {
     players: [],
     ticketPrice: 10,
-    split: { ...DEFAULT_SPLIT },
+    defaultPrizes: { ...DEFAULT_PRIZES },
     rounds: [emptyRound()],
     currentRound: 0,
   };
@@ -39,19 +55,57 @@ function defaultState() {
 let state = loadState();
 
 function loadState() {
+  // Try v2 first, then migrate from v1 if present.
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return defaultState();
-    const parsed = JSON.parse(raw);
-    // basic shape guard
-    if (!parsed.players || !parsed.rounds || !parsed.rounds.length) return defaultState();
-    parsed.split = { ...DEFAULT_SPLIT, ...(parsed.split || {}) };
-    if (typeof parsed.currentRound !== "number") parsed.currentRound = 0;
-    if (parsed.currentRound >= parsed.rounds.length) parsed.currentRound = parsed.rounds.length - 1;
-    return parsed;
+    if (raw) return normalize(JSON.parse(raw));
   } catch (e) {
+    /* fall through */
+  }
+  try {
+    const legacy = localStorage.getItem(LEGACY_KEY);
+    if (legacy) return migrateV1(JSON.parse(legacy));
+  } catch (e) {
+    /* fall through */
+  }
+  return defaultState();
+}
+
+function normalize(parsed) {
+  if (!parsed || !parsed.players || !parsed.rounds || !parsed.rounds.length) {
     return defaultState();
   }
+  parsed.defaultPrizes = { ...DEFAULT_PRIZES, ...(parsed.defaultPrizes || {}) };
+  if (typeof parsed.ticketPrice !== "number") parsed.ticketPrice = 10;
+  parsed.rounds.forEach((r) => {
+    r.tickets = r.tickets || {};
+    r.winners = r.winners || {};
+    r.prizeAmounts = { ...DEFAULT_PRIZES, ...(r.prizeAmounts || {}) };
+  });
+  if (typeof parsed.currentRound !== "number") parsed.currentRound = 0;
+  if (parsed.currentRound >= parsed.rounds.length) parsed.currentRound = parsed.rounds.length - 1;
+  if (parsed.currentRound < 0) parsed.currentRound = 0;
+  return parsed;
+}
+
+// Convert old percentage-based game into fixed per-round prize amounts.
+function migrateV1(old) {
+  if (!old || !old.players || !old.rounds) return defaultState();
+  const price = typeof old.ticketPrice === "number" ? old.ticketPrice : 10;
+  const split = { ...LEGACY_SPLIT, ...(old.split || {}) };
+  old.rounds.forEach((r) => {
+    r.tickets = r.tickets || {};
+    r.winners = r.winners || {};
+    const pot = Object.values(r.tickets).reduce((a, b) => a + (b || 0), 0) * price;
+    const amounts = {};
+    PRIZES.forEach((p) => {
+      amounts[p.key] = round2((pot * (split[p.key] || 0)) / 100);
+    });
+    r.prizeAmounts = amounts;
+  });
+  old.defaultPrizes = { ...DEFAULT_PRIZES };
+  delete old.split;
+  return normalize(old);
 }
 
 function save() {
@@ -72,8 +126,10 @@ function round2(n) {
 
 function fmtMoney(n) {
   const r = round2(n);
-  const s = Number.isInteger(r) ? r.toString() : r.toFixed(2);
-  return "₹" + s;
+  const neg = r < 0;
+  const abs = Math.abs(r);
+  const s = Number.isInteger(abs) ? abs.toString() : abs.toFixed(2);
+  return (neg ? "-₹" : "₹") + s;
 }
 
 function escapeHtml(str) {
@@ -95,53 +151,57 @@ function toast(msg) {
 }
 
 /* ====================== Money math ====================== */
-function roundPot(round) {
-  const count = Object.values(round.tickets).reduce((a, b) => a + (b || 0), 0);
-  return count * state.ticketPrice;
-}
-
 function roundTicketCount(round) {
   return Object.values(round.tickets).reduce((a, b) => a + (b || 0), 0);
 }
 
+function roundPot(round) {
+  return round2(roundTicketCount(round) * state.ticketPrice);
+}
+
 function prizeAmount(round, prizeKey) {
-  return round2((roundPot(round) * (state.split[prizeKey] || 0)) / 100);
+  return round2(Number(round.prizeAmounts[prizeKey]) || 0);
 }
 
-function grandPot() {
-  return state.rounds.reduce((sum, r) => sum + roundPot(r), 0);
+function roundPrizeTotal(round) {
+  return round2(PRIZES.reduce((s, p) => s + prizeAmount(round, p.key), 0));
 }
 
-// Per-player totals across all rounds
+function defaultPrizeTotal() {
+  return round2(PRIZES.reduce((s, p) => s + (Number(state.defaultPrizes[p.key]) || 0), 0));
+}
+
+// Per-player totals across all rounds.
 function computeTotals() {
   const totals = {};
   state.players.forEach((p) => (totals[p.id] = { spent: 0, won: 0 }));
   state.rounds.forEach((round) => {
     Object.entries(round.tickets).forEach(([pid, count]) => {
-      if (totals[pid]) totals[pid].spent += (count || 0) * state.ticketPrice;
+      if (totals[pid]) totals[pid].spent = round2(totals[pid].spent + (count || 0) * state.ticketPrice);
     });
     PRIZES.forEach((prize) => {
       const winner = round.winners[prize.key];
       if (winner && totals[winner]) {
-        totals[winner].won += prizeAmount(round, prize.key);
+        totals[winner].won = round2(totals[winner].won + prizeAmount(round, prize.key));
       }
     });
   });
   return totals;
 }
 
-function unawardedAmount() {
-  let leftover = 0;
+function grandTotals() {
+  let collected = 0;
+  let prizesAwarded = 0;
   state.rounds.forEach((round) => {
-    if (roundPot(round) === 0) return;
+    collected += roundPot(round);
     PRIZES.forEach((prize) => {
-      if (!round.winners[prize.key]) leftover += prizeAmount(round, prize.key);
+      if (round.winners[prize.key]) prizesAwarded += prizeAmount(round, prize.key);
     });
   });
-  return round2(leftover);
+  return { collected: round2(collected), prizesAwarded: round2(prizesAwarded) };
 }
 
-// Greedy minimum cash-flow settlement
+// Greedy minimum cash-flow settlement based on net = won - spent.
 function computeSettlements(totals) {
   const nets = state.players.map((p) => ({
     id: p.id,
@@ -159,7 +219,7 @@ function computeSettlements(totals) {
   let i = 0,
     j = 0;
   while (i < debtors.length && j < creditors.length) {
-    const pay = Math.min(debtors[i].amt, creditors[j].amt);
+    const pay = round2(Math.min(debtors[i].amt, creditors[j].amt));
     if (pay > 0.005) {
       txns.push({
         fromId: debtors[i].id,
@@ -167,11 +227,11 @@ function computeSettlements(totals) {
         toId: creditors[j].id,
         toName: creditors[j].name,
         toUpi: creditors[j].upi,
-        amount: round2(pay),
+        amount: pay,
       });
     }
-    debtors[i].amt -= pay;
-    creditors[j].amt -= pay;
+    debtors[i].amt = round2(debtors[i].amt - pay);
+    creditors[j].amt = round2(creditors[j].amt - pay);
     if (debtors[i].amt < 0.005) i++;
     if (creditors[j].amt < 0.005) j++;
   }
@@ -191,7 +251,7 @@ function upiLink(upiId, payeeName, amount, note) {
 /* ====================== Renderers ====================== */
 function renderAll() {
   renderPlayers();
-  renderPriceAndSplit();
+  renderPriceAndDefaults();
   renderPlay();
   renderSettle();
   save();
@@ -209,37 +269,55 @@ function renderPlayers() {
       const upiHtml = p.upi
         ? `<div class="pupi">${escapeHtml(p.upi)}</div>`
         : `<div class="pupi missing">No UPI ID — tap to add</div>`;
-      return `<div class="player-row" data-id="${p.id}">
-        <div class="pinfo" data-action="edit-upi">
+      return `<div class="player-row" data-id="${p.id}" data-action="edit">
+        <div class="pinfo">
           <div class="pname">${escapeHtml(p.name)}</div>
           ${upiHtml}
         </div>
-        <button class="del-btn" data-action="del" aria-label="Remove">🗑</button>
+        <span class="edit-hint">edit ›</span>
       </div>`;
     })
     .join("");
 }
 
-/* ---- Setup: price + split ---- */
-function renderPriceAndSplit() {
+/* ---- Setup: price + default prize amounts ---- */
+function renderPriceAndDefaults() {
   $("#ticketPrice").value = state.ticketPrice;
 
-  const wrap = $("#prizeSplit");
+  const wrap = $("#defaultPrizes");
   wrap.innerHTML = PRIZES.map(
     (prize) => `<div class="split-row">
-      <label for="split-${prize.key}">${prize.label}</label>
-      <input id="split-${prize.key}" type="number" inputmode="numeric" min="0" step="1"
-             data-split="${prize.key}" value="${state.split[prize.key]}" /> %
+      <label for="dp-${prize.key}">${prize.label}</label>
+      <span class="rupee">₹</span>
+      <input id="dp-${prize.key}" type="number" inputmode="numeric" min="0" step="1"
+             data-default="${prize.key}" value="${state.defaultPrizes[prize.key]}" />
     </div>`
   ).join("");
 
-  updateSplitTotal();
+  $("#defaultPrizeTotal").textContent = fmtMoney(defaultPrizeTotal());
 }
 
-function updateSplitTotal() {
-  const total = PRIZES.reduce((s, p) => s + (Number(state.split[p.key]) || 0), 0);
-  $("#splitTotal").textContent = round2(total);
-  $("#splitWarn").hidden = total === 100;
+/* ---- Play: pot card (lightweight, safe to call while typing) ---- */
+function renderPotCard() {
+  const round = state.rounds[state.currentRound];
+  const pot = roundPot(round);
+  const prizes = roundPrizeTotal(round);
+  $("#roundTickets").textContent = roundTicketCount(round);
+  $("#roundPot").textContent = fmtMoney(pot);
+  $("#roundPrizes").textContent = fmtMoney(prizes);
+
+  const diffEl = $("#roundDiff");
+  const diff = round2(pot - prizes);
+  if (diff > 0.005) {
+    diffEl.className = "round-diff surplus";
+    diffEl.textContent = `Surplus this round: ${fmtMoney(diff)} collected but not given as prizes`;
+  } else if (diff < -0.005) {
+    diffEl.className = "round-diff shortfall";
+    diffEl.textContent = `Shortfall this round: prizes exceed ticket money by ${fmtMoney(-diff)}`;
+  } else {
+    diffEl.className = "round-diff balanced";
+    diffEl.textContent = pot > 0 ? "Balanced: prizes equal ticket money" : "";
+  }
 }
 
 /* ---- Play tab ---- */
@@ -247,10 +325,7 @@ function renderPlay() {
   const round = state.rounds[state.currentRound];
   $("#roundNum").textContent = state.currentRound + 1;
   $("#prevRoundBtn").disabled = state.currentRound === 0;
-
-  $("#roundTickets").textContent = roundTicketCount(round);
-  $("#roundPot").textContent = fmtMoney(roundPot(round));
-  $("#grandPot").textContent = fmtMoney(grandPot());
+  renderPotCard();
 
   // ticket rows
   const ticketRows = $("#ticketRows");
@@ -261,7 +336,7 @@ function renderPlay() {
     ticketRows.innerHTML = state.players
       .map((p) => {
         const count = round.tickets[p.id] || 0;
-        const spent = count * state.ticketPrice;
+        const spent = round2(count * state.ticketPrice);
         return `<div class="ticket-row" data-id="${p.id}">
           <div>
             <div class="pname">${escapeHtml(p.name)}</div>
@@ -277,7 +352,7 @@ function renderPlay() {
       .join("");
   }
 
-  // prize rows
+  // prize rows (editable amount + winner)
   const prizeRows = $("#prizeRows");
   prizeRows.innerHTML = PRIZES.map((prize) => {
     const amt = prizeAmount(round, prize.key);
@@ -293,7 +368,11 @@ function renderPlay() {
     return `<div class="prize-row">
       <div class="prize-head">
         <span class="prize-name">${prize.label}</span>
-        <span class="prize-amt">${fmtMoney(amt)}</span>
+        <div class="prize-amt-edit">
+          <span class="rupee">₹</span>
+          <input type="number" inputmode="numeric" min="0" step="1"
+                 data-prize-amt="${prize.key}" value="${amt}" />
+        </div>
       </div>
       <select data-prize="${prize.key}">${options}</select>
     </div>`;
@@ -304,12 +383,31 @@ function renderPlay() {
 function renderSettle() {
   const totals = computeTotals();
   const standings = $("#standings");
+  const summary = $("#potSummary");
 
   if (!state.players.length) {
+    summary.innerHTML = "";
     standings.innerHTML = `<p class="empty-hint">Add players and play a round first.</p>`;
     $("#settlements").innerHTML = "";
     return;
   }
+
+  // pot vs prizes summary
+  const g = grandTotals();
+  const diff = round2(g.collected - g.prizesAwarded);
+  let diffLine = "";
+  if (diff > 0.005) {
+    diffLine = `<span class="surplus">Surplus ${fmtMoney(diff)}</span> (collected more than prizes)`;
+  } else if (diff < -0.005) {
+    diffLine = `<span class="shortfall">Shortfall ${fmtMoney(-diff)}</span> (prizes exceed collection)`;
+  } else {
+    diffLine = `<span class="balanced">Balanced</span>`;
+  }
+  summary.innerHTML = `<div class="summary-grid">
+    <div><span class="small">Ticket money collected</span><strong>${fmtMoney(g.collected)}</strong></div>
+    <div><span class="small">Prizes awarded</span><strong>${fmtMoney(g.prizesAwarded)}</strong></div>
+    <div><span class="small">Difference</span><strong>${diffLine}</strong></div>
+  </div>`;
 
   const rows = state.players
     .map((p) => {
@@ -333,47 +431,37 @@ function renderSettle() {
     )
     .join("");
 
-  // leftover warning
-  const leftover = unawardedAmount();
-  let warnHtml = "";
-  if (leftover > 0.005) {
-    warnHtml = `<div class="card" style="border-color:var(--warn)"><p class="hint" style="color:var(--warn);margin:0">
-      ⚠ ${fmtMoney(leftover)} of the pot isn't assigned to any winner yet (some prizes not picked).
-      Pick all winners in the Play tab so the whole pot is distributed.</p></div>`;
-  }
-
   const txns = computeSettlements(totals);
   const settle = $("#settlements");
   if (!txns.length) {
-    settle.innerHTML = warnHtml + `<p class="empty-hint">Nothing to settle yet — record some tickets and winners.</p>`;
+    settle.innerHTML = `<p class="empty-hint">Nothing to settle yet — record tickets and prize winners.</p>`;
+    settle._txns = [];
     return;
   }
 
-  settle.innerHTML =
-    warnHtml +
-    txns
-      .map((tx, idx) => {
-        const note = `Housie settle: ${tx.fromName} to ${tx.toName}`;
-        const hasUpi = !!tx.toUpi;
-        const link = upiLink(tx.toUpi, tx.toName, tx.amount, note);
-        const payBtn = hasUpi
-          ? `<a class="btn pay" href="${escapeHtml(link)}">Pay</a>
-             <button class="btn qr-btn" data-action="qr" data-idx="${idx}">QR</button>`
-          : `<button class="btn qr-btn" data-action="set-upi" data-id="${tx.toId}">Add UPI</button>`;
-        const upiNote = hasUpi
-          ? `<div class="upi-note">to ${escapeHtml(tx.toUpi)}</div>`
-          : `<div class="upi-note missing">${escapeHtml(tx.toName)} has no UPI ID — tap "Add UPI"</div>`;
-        return `<div class="settle-row">
-          <div class="flow">
-            <div class="pay-line">${escapeHtml(tx.fromName)} → ${escapeHtml(
-          tx.toName
-        )} <span class="amt">${fmtMoney(tx.amount)}</span></div>
-            ${upiNote}
-          </div>
-          <div class="settle-actions">${payBtn}</div>
-        </div>`;
-      })
-      .join("");
+  settle.innerHTML = txns
+    .map((tx, idx) => {
+      const note = `Housie settle: ${tx.fromName} to ${tx.toName}`;
+      const hasUpi = !!tx.toUpi;
+      const link = upiLink(tx.toUpi, tx.toName, tx.amount, note);
+      const payBtn = hasUpi
+        ? `<a class="btn pay" href="${escapeHtml(link)}">Pay</a>
+           <button class="btn qr-btn" data-action="qr" data-idx="${idx}">QR</button>`
+        : `<button class="btn qr-btn" data-action="set-upi" data-id="${tx.toId}">Add UPI</button>`;
+      const upiNote = hasUpi
+        ? `<div class="upi-note">to ${escapeHtml(tx.toUpi)}</div>`
+        : `<div class="upi-note missing">${escapeHtml(tx.toName)} has no UPI ID — tap "Add UPI"</div>`;
+      return `<div class="settle-row">
+        <div class="flow">
+          <div class="pay-line">${escapeHtml(tx.fromName)} → ${escapeHtml(
+        tx.toName
+      )} <span class="amt">${fmtMoney(tx.amount)}</span></div>
+          ${upiNote}
+        </div>
+        <div class="settle-actions">${payBtn}</div>
+      </div>`;
+    })
+    .join("");
 
   settle._txns = txns;
 }
@@ -426,6 +514,16 @@ function addPlayer() {
   renderAll();
 }
 
+function editPlayer(id) {
+  const p = playerById(id);
+  if (!p) return;
+  const name = prompt(`Player name`, p.name);
+  if (name !== null && name.trim()) p.name = name.trim();
+  const upi = prompt(`UPI ID for ${p.name}\n(e.g. name@okhdfc, 98765xxxxx@ybl)`, p.upi || "");
+  if (upi !== null) p.upi = upi.trim();
+  renderAll();
+}
+
 function setupSetupEvents() {
   $("#addPlayerBtn").addEventListener("click", addPlayer);
   $("#newPlayerUpi").addEventListener("keydown", (e) => {
@@ -437,53 +535,23 @@ function setupSetupEvents() {
 
   $("#playerList").addEventListener("click", (e) => {
     const row = e.target.closest(".player-row");
-    if (!row) return;
-    const id = row.dataset.id;
-    const action = e.target.closest("[data-action]")?.dataset.action;
-    if (action === "del") {
-      const p = playerById(id);
-      if (confirm(`Remove ${p?.name}? Their entries in all rounds will be cleared.`)) {
-        state.players = state.players.filter((pl) => pl.id !== id);
-        state.rounds.forEach((r) => {
-          delete r.tickets[id];
-          PRIZES.forEach((pr) => {
-            if (r.winners[pr.key] === id) r.winners[pr.key] = "";
-          });
-        });
-        renderAll();
-      }
-    } else if (action === "edit-upi") {
-      editUpi(id);
-    }
+    if (row) editPlayer(row.dataset.id);
   });
 
   $("#ticketPrice").addEventListener("input", (e) => {
-    const v = Math.max(0, Number(e.target.value) || 0);
-    state.ticketPrice = v;
+    state.ticketPrice = Math.max(0, Number(e.target.value) || 0);
     renderPlay();
     renderSettle();
     save();
   });
 
-  $("#prizeSplit").addEventListener("input", (e) => {
-    const key = e.target.dataset.split;
+  $("#defaultPrizes").addEventListener("input", (e) => {
+    const key = e.target.dataset.default;
     if (!key) return;
-    state.split[key] = Math.max(0, Number(e.target.value) || 0);
-    updateSplitTotal();
-    renderPlay();
-    renderSettle();
+    state.defaultPrizes[key] = Math.max(0, Number(e.target.value) || 0);
+    $("#defaultPrizeTotal").textContent = fmtMoney(defaultPrizeTotal());
     save();
   });
-}
-
-function editUpi(id) {
-  const p = playerById(id);
-  if (!p) return;
-  const v = prompt(`UPI ID for ${p.name}\n(e.g. name@okhdfc, 98765xxxxx@ybl)`, p.upi || "");
-  if (v !== null) {
-    p.upi = v.trim();
-    renderAll();
-  }
 }
 
 function setupPlayEvents() {
@@ -498,7 +566,7 @@ function setupPlayEvents() {
     if (state.currentRound < state.rounds.length - 1) {
       state.currentRound++;
     } else {
-      state.rounds.push(emptyRound());
+      state.rounds.push(emptyRound(state.defaultPrizes));
       state.currentRound = state.rounds.length - 1;
       toast("New round added");
     }
@@ -506,7 +574,7 @@ function setupPlayEvents() {
     save();
   });
   $("#newRoundBtn").addEventListener("click", () => {
-    state.rounds.push(emptyRound());
+    state.rounds.push(emptyRound(state.defaultPrizes));
     state.currentRound = state.rounds.length - 1;
     renderPlay();
     save();
@@ -523,6 +591,7 @@ function setupPlayEvents() {
     if (action === "inc") round.tickets[id] = cur + 1;
     if (action === "dec") round.tickets[id] = Math.max(0, cur - 1);
     renderPlay();
+    renderSettle();
     save();
   });
 
@@ -530,7 +599,17 @@ function setupPlayEvents() {
     const key = e.target.dataset.prize;
     if (!key) return;
     state.rounds[state.currentRound].winners[key] = e.target.value;
-    renderPlay();
+    renderSettle();
+    save();
+  });
+
+  $("#prizeRows").addEventListener("input", (e) => {
+    const key = e.target.dataset.prizeAmt;
+    if (!key) return;
+    state.rounds[state.currentRound].prizeAmounts[key] = Math.max(0, Number(e.target.value) || 0);
+    // Update totals only — do NOT rebuild the inputs (keeps focus while typing).
+    renderPotCard();
+    renderSettle();
     save();
   });
 }
@@ -543,8 +622,7 @@ function setupSettleEvents() {
       const tx = $("#settlements")._txns?.[idx];
       if (tx) openQr(tx);
     } else if (action === "set-upi") {
-      editUpi(e.target.dataset.id);
-      renderSettle();
+      editPlayer(e.target.dataset.id);
     }
   });
 
@@ -554,23 +632,12 @@ function setupSettleEvents() {
   });
 }
 
-function setupResetEvent() {
-  $("#resetBtn").addEventListener("click", () => {
-    if (confirm("Reset everything? This clears all players, rounds and winners.")) {
-      state = defaultState();
-      renderAll();
-      toast("Game reset");
-    }
-  });
-}
-
 /* ====================== Init ====================== */
 function init() {
   setupTabs();
   setupSetupEvents();
   setupPlayEvents();
   setupSettleEvents();
-  setupResetEvent();
   renderAll();
 }
 

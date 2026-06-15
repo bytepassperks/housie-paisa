@@ -19,7 +19,6 @@
         <p class="tagline">Tambola money tracker &amp; UPI settle-up</p>
       </div>
     </div>
-    <button id="resetBtn" class="icon-btn" title="Reset game" aria-label="Reset game">↺</button>
   </header>
 
   <nav class="tabs" role="tablist">
@@ -33,7 +32,7 @@
     <section id="tab-setup" class="tab-panel active">
       <div class="card">
         <h2>Players</h2>
-        <p class="hint">Add everyone playing. UPI ID is optional but needed to auto-fill payments at the end.</p>
+        <p class="hint">Add everyone playing. Tap a player to edit their name or UPI ID. Nothing is ever deleted.</p>
         <div id="playerList" class="player-list"></div>
         <div class="add-player">
           <input id="newPlayerName" type="text" inputmode="text" placeholder="Player name" autocomplete="off" />
@@ -51,13 +50,10 @@
       </div>
 
       <div class="card">
-        <h2>Prize split</h2>
-        <p class="hint">How the pot is shared among prizes. Whole pot goes to winners — must total 100%.</p>
-        <div id="prizeSplit" class="prize-split"></div>
-        <div class="split-total">
-          Total: <strong id="splitTotal">100</strong>%
-          <span id="splitWarn" class="warn-pill" hidden>must be 100%</span>
-        </div>
+        <h2>Default prize amounts</h2>
+        <p class="hint">Fixed ₹ amount per prize. These pre-fill every new round — you can change any round's amounts in the Play tab.</p>
+        <div id="defaultPrizes" class="prize-split"></div>
+        <div class="split-total">Default total per round: <strong id="defaultPrizeTotal">₹0</strong></div>
       </div>
     </section>
 
@@ -76,9 +72,10 @@
       <div class="card pot-card">
         <div class="pot-grid">
           <div><span class="small">Tickets</span><strong id="roundTickets">0</strong></div>
-          <div><span class="small">Round pot</span><strong id="roundPot">₹0</strong></div>
-          <div><span class="small">Total pot (all rounds)</span><strong id="grandPot">₹0</strong></div>
+          <div><span class="small">Ticket money</span><strong id="roundPot">₹0</strong></div>
+          <div><span class="small">Prizes this round</span><strong id="roundPrizes">₹0</strong></div>
         </div>
+        <div id="roundDiff" class="round-diff"></div>
       </div>
 
       <div class="card">
@@ -89,8 +86,8 @@
       </div>
 
       <div class="card">
-        <h2>Winners this round</h2>
-        <p class="hint">Pick who won each prize. Prize amount shown updates with the round pot.</p>
+        <h2>Prizes &amp; winners this round</h2>
+        <p class="hint">Set each prize's ₹ amount for this round and pick who won it.</p>
         <div id="prizeRows" class="prize-rows"></div>
       </div>
     </section>
@@ -99,7 +96,8 @@
     <section id="tab-settle" class="tab-panel">
       <div class="card">
         <h2>Final standings</h2>
-        <p class="hint">Across all rounds. Net = won − spent. Whole pot goes to winners, so it all balances to zero.</p>
+        <p class="hint">Across all rounds. Net = prizes won − ticket money paid.</p>
+        <div id="potSummary" class="pot-summary"></div>
         <div id="standings" class="standings"></div>
       </div>
 

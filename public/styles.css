@@ -135,10 +135,9 @@ main { padding: 8px 12px 0; }
 .player-row .pname { font-weight: 700; font-size: 15px; }
 .player-row .pupi { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .player-row .pupi.missing { color: var(--warn); }
-.del-btn {
-  background: transparent; border: none; color: var(--danger);
-  font-size: 20px; cursor: pointer; padding: 4px 8px;
-}
+.player-row { cursor: pointer; }
+.player-row:active { border-color: var(--primary); }
+.edit-hint { color: var(--muted); font-size: 12px; flex: none; }
 
 .add-player { display: flex; flex-wrap: wrap; gap: 8px; }
 .add-player input {
@@ -162,17 +161,14 @@ input:focus, select:focus { border-color: var(--primary); }
 .field-row label { flex: 1; font-size: 15px; }
 .field-row input { width: 120px; flex: none; text-align: right; }
 
-/* Prize split */
+/* Prize amounts (setup defaults) */
 .prize-split { display: flex; flex-direction: column; gap: 8px; }
-.split-row { display: flex; align-items: center; gap: 10px; }
+.split-row { display: flex; align-items: center; gap: 8px; }
 .split-row label { flex: 1; font-size: 14px; }
-.split-row input { width: 84px; flex: none; text-align: right; }
+.split-row .rupee { color: var(--muted); font-size: 14px; }
+.split-row input { width: 92px; flex: none; text-align: right; }
 .split-total { margin-top: 12px; font-size: 14px; color: var(--muted); }
 .split-total strong { color: var(--text); font-size: 16px; }
-.warn-pill {
-  background: var(--warn); color: #1a1205; font-weight: 700;
-  font-size: 11px; padding: 2px 8px; border-radius: 999px; margin-left: 8px;
-}
 
 /* Round bar */
 .round-bar {
@@ -190,6 +186,10 @@ input:focus, select:focus { border-color: var(--primary); }
 .pot-grid > div { flex: 1; }
 .pot-grid .small { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
 .pot-grid strong { font-size: 18px; }
+.round-diff { margin-top: 10px; font-size: 12.5px; text-align: center; }
+.round-diff.surplus { color: var(--accent); }
+.round-diff.shortfall { color: var(--warn); }
+.round-diff.balanced { color: var(--muted); }
 
 /* Ticket rows */
 .ticket-rows, .prize-rows { display: flex; flex-direction: column; gap: 10px; }
@@ -218,10 +218,23 @@ input:focus, select:focus { border-color: var(--primary); }
   border-radius: 12px;
   padding: 10px 12px;
 }
-.prize-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.prize-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; }
 .prize-name { font-weight: 700; font-size: 15px; }
-.prize-amt { font-size: 13px; color: var(--accent); font-weight: 700; }
+.prize-amt-edit { display: flex; align-items: center; gap: 4px; flex: none; }
+.prize-amt-edit .rupee { color: var(--muted); font-size: 14px; }
+.prize-amt-edit input { width: 92px; text-align: right; padding: 9px 10px; font-size: 15px; }
 .prize-row select { padding: 10px; }
+
+/* Settle pot summary */
+.pot-summary { margin-bottom: 12px; }
+.summary-grid { display: flex; justify-content: space-between; gap: 8px; text-align: center;
+  background: var(--card2); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+.summary-grid > div { flex: 1; min-width: 0; }
+.summary-grid .small { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+.summary-grid strong { font-size: 15px; }
+.summary-grid .surplus, .round-diff.surplus, .surplus { color: var(--accent); }
+.summary-grid .shortfall, .shortfall { color: var(--warn); }
+.summary-grid .balanced, .balanced { color: var(--muted); }
 
 /* Standings */
 .standings { display: flex; flex-direction: column; gap: 8px; }
