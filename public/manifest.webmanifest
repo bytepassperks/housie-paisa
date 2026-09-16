@@ -1,0 +1,16 @@
+{
+  "name": "Housie Paisa — Tambola Money Tracker",
+  "short_name": "Housie Paisa",
+  "description": "Track Tambola/Housie ticket buying, prize winners across rounds, and settle up via UPI.",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#0f0a1e",
+  "theme_color": "#6d28d9",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%B1%3C/text%3E%3C/svg%3E",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
